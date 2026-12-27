@@ -48,5 +48,5 @@ node tests/smoke.mjs
 ## Допинформация
 
 - Пример фото: [NASA, Apollo 11, AS11-40-5903](https://images-assets.nasa.gov/image/as11-40-5903/as11-40-5903~medium.jpg).
-- Шрифты в макете: Aldrich (OFL-1.1) и Bombardier (OFL-1.1).
-- Шрифт интерфейса: IBM Plex Sans (OFL-1.1).
+- Шрифты в макете: [Aldrich (OFL-1.1)](https://fonts.google.com/specimen/Aldrich) и [Bombardier (OFL-1.1)](https://github.com/6ATBA/Bombardier).
+- Шрифт интерфейса: [IBM Plex Sans (OFL-1.1)](https://fonts.google.com/specimen/IBM+Plex+Sans).
