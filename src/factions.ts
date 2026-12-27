@@ -1,0 +1,108 @@
+import { badges, templateImage } from './template'
+
+const englishRoles: Record<string, string> = {
+  Лидер: 'Leader',
+  'Лидер свободного мира': 'Leader of the Free World',
+  'Зависимый участник': 'Dependent member',
+  Мандат: 'Mandate',
+  'Военное правительство': 'Military government',
+  Наблюдатель: 'Observer',
+  'Военная администрация': 'Military authority',
+  Протекторат: 'Protectorate',
+  'Интегрированный рейхскомиссариат': 'Integrated Reichskommissariat',
+  'Автономный рейхскомиссариат': 'Autonomous Reichskommissariat',
+  Рейхсланд: 'Reichsland',
+  'Марионеточное государство': 'Puppet state',
+  Соратник: 'Co-belligerent',
+  Союзник: 'Ally',
+  'Орденское государство': 'Order state',
+  Участник: 'Member',
+  'Особая экономическая зона': 'Special economic zone',
+  'Имперский протекторат': 'Imperial protectorate',
+  'Полная зависимость': 'Fully dependent',
+  'Экономическая зависимость': 'Economically dependent',
+  'Равноправный участник': 'Equal member',
+  'Основатель — Италия': 'Founder — Italy',
+  'Основатель — Иберия': 'Founder — Iberia',
+  'Основатель — Турция': 'Founder — Turkey',
+  'Наблюдатель (исходный)': 'Observer (original)',
+  Эмблема: 'Emblem',
+  Сателлит: 'Satellite',
+  'Под надзором': 'Supervised member',
+  Марионетка: 'Puppet',
+  'Ассоциированный участник': 'Associate member',
+  Лоялист: 'Loyalist',
+}
+
+// Each group starts at the PSD layer index of its first emblem.
+function group(first: number, name: string, ...roles: string[]) {
+  return { first, name, roles: roles.map((ru, i) => ({ id: first + i, ru, en: englishRoles[ru] })) }
+}
+
+export const factions = [
+  group(
+    294,
+    'Organization of Free Nations',
+    'Лидер',
+    'Лидер свободного мира',
+    'Зависимый участник',
+    'Мандат',
+    'Военное правительство',
+    'Наблюдатель',
+  ),
+  group(
+    270,
+    'Einheitspakt',
+    'Лидер',
+    'Военная администрация',
+    'Протекторат',
+    'Интегрированный рейхскомиссариат',
+    'Автономный рейхскомиссариат',
+    'Рейхсланд',
+    'Марионеточное государство',
+    'Соратник',
+    'Союзник',
+    'Орденское государство',
+    'Наблюдатель',
+  ),
+  group(281, 'Anti-Heydrich Pact', 'Участник'),
+  group(
+    283,
+    'Greater East Asia Co-Prosperity Sphere',
+    'Лидер',
+    'Особая экономическая зона',
+    'Имперский протекторат',
+    'Полная зависимость',
+    'Экономическая зависимость',
+    'Равноправный участник',
+    'Наблюдатель',
+  ),
+  group(291, 'National Liberation Front', 'Лидер', 'Участник'),
+  group(
+    301,
+    'Triumvirate',
+    'Основатель — Италия',
+    'Основатель — Иберия',
+    'Основатель — Турция',
+    'Участник',
+    'Зависимый участник',
+    'Наблюдатель',
+    'Наблюдатель (исходный)',
+  ),
+  group(309, 'Levantine Union', 'Участник', 'Мандат'),
+  group(312, 'UFF', 'Участник'),
+  group(314, 'Pan-African Liberation Front', 'Эмблема', 'Участник', 'Сателлит'),
+  group(318, 'West African Alliance', 'Эмблема', 'Участник', 'Протекторат'),
+  group(322, 'West African Federation', 'Эмблема', 'Участник', 'Под надзором'),
+  group(326, 'French Military Alliance', 'Эмблема', 'Участник', 'Марионетка'),
+  group(330, 'FRU', 'Эмблема', 'Участник', 'Ассоциированный участник'),
+  group(334, 'Mano Pact', 'Участник'),
+  group(336, 'UAS', 'Участник'),
+  group(338, 'Indonesian Central Government', 'Лидер', 'Лоялист'),
+  group(340, 'PRIM', 'Лидер', 'Лоялист'),
+  group(343, 'GF', 'Эмблема'),
+]
+
+export const factionFor = (id: number) => factions.find((f) => f.roles.some((r) => r.id === id))
+export const badgePath = (id: number) => templateImage(`faction${id}`)
+export const badgePosition = (id: number) => badges[String(id) as keyof typeof badges]
