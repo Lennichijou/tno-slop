@@ -1,6 +1,7 @@
 import { assets, icons, ideologies, templateImage } from './template'
 import { badgePath, badgePosition, factionFor } from './factions'
 import photo from '../assets/images/apollo.jpg'
+import { frames, frameKeys, newStacks, type Frame } from './layers'
 
 export const defaultColor = '#bad2cd'
 // Integer hundredths of a percent keep the total exact.
@@ -11,7 +12,7 @@ export const shareOrder = (share: Share) => share.ideology ?? ideologies.length
 export const initial = {
   title: 'THE MOON LANDING',
   photo,
-  scale: 100,
+  stacks: newStacks(),
   x: 50,
   y: 0,
   mono: true,
@@ -43,21 +44,24 @@ export const initial = {
   flag: '',
   portrait: '',
 }
+
+
 export type Project = typeof initial
 export { icons }
 export const width = (p: Project) => (p.country ? 1113 : 585)
 const cache = new Map<string, Promise<HTMLImageElement>>()
+
 export function load(src: string) {
-  if (!cache.has(src)) {
-    const img = new Image()
-    img.src = src
-    cache.set(
-      src,
-      img.decode().then(() => img),
-    )
-    if (cache.size > 38) cache.delete(cache.keys().next().value!)
-  }
-  return cache.get(src)!
+  if (cache.has(src)) return cache.get(src)!
+  const img = new Image()
+  img.src = src
+  const promise = img.decode().then(() => img)
+  // One-shot blob URLs (uploads) are revoked right after; keeping them would pin bitmaps.
+  if (src.startsWith('blob:')) return promise
+  promise.catch(() => cache.delete(src))
+  cache.set(src, promise)
+  if (cache.size > 38) cache.delete(cache.keys().next().value!)
+  return promise
 }
 export const iconPath = (i: number) => templateImage(`icon${i}`)
 export function allianceInfo(p: Project) {
@@ -71,9 +75,12 @@ export function allianceInfo(p: Project) {
     id,
   }
 }
+
 const fontSpec = (size: number, aldrich = false) =>
   `400 ${size}px "${aldrich ? 'Aldrich Cyrillic' : 'Bombardier'}", sans-serif`
+
 const fonts = [fontSpec(20, true), fontSpec(24)]
+
 export async function draw(p: Project) {
   const canvas = document.createElement('canvas')
   canvas.width = width(p)
@@ -82,6 +89,12 @@ export async function draw(p: Project) {
   const images: Record<string, HTMLImageElement> = {}
   const alliance = allianceInfo(p)
   const sources: Record<string, string> = { photo: p.photo }
+  for (const key of frameKeys) {
+    if (key !== 'photo' && !p.country) continue
+    for (const item of p.stacks[key]) {
+      if (item.visible && item.src) sources[item.id] = item.src
+    }
+  }
   for (const id of Object.keys(assets)) if (p.country || +id < 58) sources[id] = templateImage(id)
   if (p.country)
     Object.assign(sources, {
@@ -101,27 +114,45 @@ export async function draw(p: Project) {
     const [x, y] = assets[String(id) as keyof typeof assets]
     c.drawImage(images[id], x, y)
   }
-  function picture(key: string, x: number, y: number, w: number, h: number, contain = false) {
-    const img = images[key]
-    const main = key === 'photo'
-    const factor =
-      (contain ? Math.min : Math.max)(w / img.width, h / img.height) * (main ? p.scale / 100 : 1)
-    const a = img.width * factor,
-      b = img.height * factor
+  function picture(key: Frame, placeholder?: () => void) {
+    const { x, y, width: w, height: h } = frames[key]
     c.save()
     c.beginPath()
     c.rect(x, y, w, h)
     c.clip()
-    if (main && p.mono) c.filter = 'grayscale(1) contrast(1.08)'
-    c.drawImage(
-      img,
-      x + (w - a) * (main ? p.x / 100 : 0.5),
-      y + (h - b) * (main ? p.y / 100 : 0.5),
-      a,
-      b,
-    )
+
+    for (const item of p.stacks[key]) {
+      if (!item.visible) continue
+      const original = item.id === 'base'
+      const img = images[original ? key : item.id]
+      c.save()
+      c.globalAlpha = item.opacity / 100
+      c.translate(item.dx, item.dy)
+      if (img) {
+        const fit = original ? Math.max : Math.min
+        const ratio = (fit(w / img.width, h / img.height) * item.scale) / 100
+        const a = img.width * ratio,
+          b = img.height * ratio
+        const eventBase = original && key === 'photo'
+        if (key === 'photo' && p.mono) c.filter = 'grayscale(1) contrast(1.08)'
+        c.drawImage(
+          img,
+          x + (w - a) * (eventBase ? p.x / 100 : 0.5),
+          y + (h - b) * (eventBase ? p.y / 100 : 0.5),
+          a,
+          b,
+        )
+      } else if (original) {
+        c.translate(x + w / 2, y + h / 2)
+        c.scale(item.scale / 100, item.scale / 100)
+        c.translate(-x - w / 2, -y - h / 2)
+        placeholder?.()
+      }
+      c.restore()
+    }
     c.restore()
   }
+
   // Allow foreground artwork to overlap frames, keeping it inside the country canvas.
   function symbol(key: string, x: number, y: number, w: number, h: number, percent: number) {
     const img = images[key]
@@ -132,6 +163,7 @@ export async function draw(p: Project) {
     const top = Math.max(0, y + (h - height) / 2)
     c.drawImage(img, left, top, width, height)
   }
+
   function text(
     value: string,
     x: number,
@@ -160,13 +192,13 @@ export async function draw(p: Project) {
     c.fillStyle = color
     c.fillText(value, x, y, w)
   }
+
   c.fillStyle = '#000'
   c.fillRect(0, 0, canvas.width, 524)
   if (p.country) {
     layer(60)
     layer(61)
-    if (p.flag) picture('flag', 25, 11, 82, 52)
-    else {
+    picture('flag', () => {
       for (let i = 0; i < 13; i++) {
         c.fillStyle = i % 2 ? 'white' : '#ad243a'
         c.fillRect(25, 11 + i * 4, 82, 4)
@@ -177,16 +209,19 @@ export async function draw(p: Project) {
       for (let j = 0; j < 9; j++)
         for (let i = 0; i < 6 - (j % 2); i++)
           c.fillRect(Math.round(27 + i * 5.7 + (j % 2) * 3), Math.round(13 + j * 2.8), 2, 2)
-    }
+    })
+
     layer(63)
     const start = 216
+
     const [badgeX, badgeY] = badgePosition(alliance.id) ?? [451, 9]
+
     const end = images.emblem ? badgeX - 5 : 511
     ;[p.name, alliance.name, p.leader].forEach((v, i) =>
       text(v, start, 20 + i * 17, end - start, 16, 'left', '#fff', false, i < 2),
     )
-    if (p.portrait) picture('portrait', 8, 76, 115, 155)
-    else {
+
+    picture('portrait', () => {
       c.fillStyle = '#435054'
       c.fillRect(8, 76, 115, 155)
       c.fillStyle = '#192225'
@@ -196,13 +231,16 @@ export async function draw(p: Project) {
       c.beginPath()
       c.arc(65, 228, 57, Math.PI, Math.PI * 2)
       c.fill()
-    }
+    })
+
     layer(249)
     layer(251)
     let used = 0
-    // PSD reference: zero is at three o'clock, sectors advance counterclockwise.
+
     const angle = (units: number) => -2 * Math.PI * (units / fullChart)
+
     const ordered = [...p.shares].sort((a, b) => shareOrder(a) - shareOrder(b))
+
     for (const share of ordered) {
       const next = Math.min(fullChart, used + share.units)
       if (next <= used) continue
@@ -214,11 +252,14 @@ export async function draw(p: Project) {
       c.fill()
       used = next
     }
+
     layer(253)
     ;[p.party, p.ideology, p.elections].forEach((v, i) =>
       text(v, 238, 101 + i * 23, 270, 17, 'left', '#bad2cd', true, true),
     )
+
     layer(263)
+
     // Hard stops keep the original kerning, alignment and horizontal fit of the whole line.
     c.font = fontSpec(20, true)
     const natural = c.measureText(p.goal).width
@@ -235,6 +276,7 @@ export async function draw(p: Project) {
       }
       paint = gradient
     }
+
     text(p.goal, 372, 189, 259, 20, 'center', paint, true)
     layer(267)
     layer(344)
@@ -250,13 +292,16 @@ export async function draw(p: Project) {
         p.emblemScale,
       )
     }
+
     if (p.focus) symbol('focus', 135, 163, 85, 68, p.focusScale)
     else text('★', 178, 198, 85, (46 * p.focusScale) / 100, 'center', '#dcc68f')
     c.translate(528, 0)
   }
+
   layer(47)
   text(p.title, 292, 30, 535, 20, 'center', '#bad2cd', true)
-  picture('photo', 6, 51, 573, 455)
+
+  picture('photo')
   if (p.lines) {
     c.globalCompositeOperation = 'overlay'
     layer(51)
@@ -268,6 +313,7 @@ export async function draw(p: Project) {
   text(p.option, 292, 485, 204, 24, 'center')
   let rows: string[] = [],
     size = 24
+
   for (; size >= 9; size--) {
     c.font = fontSpec(size)
     rows = []
@@ -293,6 +339,7 @@ export async function draw(p: Project) {
     if (p.author) rows.push('— ' + p.author)
     if (rows.length * size * 1.15 <= 124) break
   }
+
   const step = Math.min(size * 1.15, 122 / Math.max(1, rows.length))
   rows.forEach((row, i) => text(row, 558, 341 + step * i, 510, size, 'right'))
   return canvas

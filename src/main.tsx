@@ -25,6 +25,8 @@ import './style.css'
 
 import { FocusText } from './FocusText'
 import { PartyChart } from './PartyChart'
+import { LayersPanel } from './LayersPanel'
+import { base, frameAt, frames, newStacks, patchLayer, type Frame, type Stacks } from './layers'
 import { initial, draw, width, load, icons, iconPath, type Project } from './render'
 import { badgePath, factionFor, factions } from './factions'
 
@@ -44,8 +46,10 @@ const readDraft = async () =>
           resolve({
             ...initial,
             ...req.result,
+            stacks: req.result?.stacks ?? newStacks(req.result?.scale),
             presetName:
               req.result?.presetName ?? factionFor(req.result?.factionId)?.name ?? initial.presetName,
+            // '' is the stored form of "same as the example"; there is no remove-photo action yet.
             photo: req.result?.photo || initial.photo,
             factionId: req.result?.factionId ?? (req.result ? -1 : initial.factionId),
           })
@@ -54,7 +58,8 @@ const readDraft = async () =>
       .catch(reject)
   })
 
-type FileKey = 'photo' | 'flag' | 'portrait' | 'custom' | 'focus' | 'emblem' | 'presetEmblem'
+type FileKey = Frame | 'custom' | 'focus' | 'emblem' | 'presetEmblem'
+type UploadKey = FileKey | 'layer'
 
 function readLanguage() {
   try {
@@ -82,8 +87,24 @@ function App({ start }: { start: Project }) {
     p = items[at]
   const faction = factionFor(p.factionId)
 
-  const [tab, setTab] = useState(false),
-    [crop, setCrop] = useState(false)
+  const [tab, setTab] = useState<'event' | 'country' | 'layers'>('event')
+  const [selection, setSelection] = useState<{ frame: Frame; id: string }>({
+    frame: 'photo',
+    id: 'base',
+  })
+  const frame = p.country ? selection.frame : 'photo'
+  const [preview, setPreview] = useState<Stacks | null>(null)
+  // Always points at the newest state; async work (uploads, drags) reads it instead of a stale closure.
+  const latest = useRef(p)
+  latest.current = p
+  const drag = useRef<{
+    pointer: number
+    key: Frame
+    id: string
+    move: (x: number, y: number) => Stacks
+    result?: Stacks
+  } | null>(null)
+  const raf = useRef(0)
   const [grid, setGrid] = useState(false),
     [full, setFull] = useState(false)
   const [zoom, setZoom] = useState(100),
@@ -95,7 +116,7 @@ function App({ start }: { start: Project }) {
   const stage = useRef<HTMLDivElement>(null),
     view = useRef<HTMLCanvasElement>(null)
   const input = useRef<HTMLInputElement>(null),
-    target = useRef<FileKey>('photo')
+    target = useRef<UploadKey>('photo')
   const last = useRef({ time: 0, key: '' })
   const w = width(p)
 
@@ -117,10 +138,83 @@ function App({ start }: { start: Project }) {
     setHistory((h) => ({ ...h, at: Math.max(0, Math.min(h.items.length - 1, h.at + dir)) }))
   }
 
+  function selectLayer(key: Frame, id = 'base') {
+    if (key !== 'photo' && !p.country) change({ country: true })
+    setSelection({ frame: key, id })
+    setTab('layers')
+  }
+
+  function startDrag(e: React.PointerEvent<HTMLCanvasElement>) {
+    if (e.button || drag.current) return
+    const canvas = e.currentTarget
+    const rect = canvas.getBoundingClientRect()
+    const ratio = w / rect.width
+    const { clientX, clientY, pointerId } = e
+    const key = frameAt((clientX - rect.left) * ratio, (clientY - rect.top) * ratio, p.country)
+    if (!key) return
+    const list = p.stacks[key]
+    const active =
+      tab === 'layers' && frame === key
+        ? list.find((l) => l.id === selection.id && l.visible)
+        : undefined
+    const item =
+      active ??
+      list
+        .slice()
+        .reverse()
+        .find((l) => l.visible)
+    if (!item) return
+    selectLayer(key, item.id)
+    canvas.setPointerCapture(pointerId)
+    const { width, height } = frames[key]
+    const limit = (value: number, max: number) => Math.max(-max, Math.min(max, Math.round(value)))
+    const startX = item.dx,
+      startY = item.dy
+    drag.current = {
+      pointer: pointerId,
+      key,
+      id: item.id,
+      move: (x, y) =>
+        patchLayer(latest.current.stacks, key, item.id, {
+          dx: limit(startX + (x - clientX) * ratio, width),
+          dy: limit(startY + (y - clientY) * ratio, height),
+        }),
+    }
+  }
+
+  function moveDrag(e: React.PointerEvent<HTMLCanvasElement>) {
+    const current = drag.current
+    if (!current || current.pointer !== e.pointerId) return
+    current.result = current.move(e.clientX, e.clientY)
+    // One redraw per frame; overlapping pointer moves only refresh the pending result.
+    if (!raf.current)
+      raf.current = requestAnimationFrame(() => {
+        raf.current = 0
+        if (drag.current?.result) setPreview(drag.current.result)
+      })
+  }
+
+  function endDrag(e: React.PointerEvent<HTMLCanvasElement>) {
+    const current = drag.current
+    if (!current || current.pointer !== e.pointerId) return
+    if (raf.current) {
+      cancelAnimationFrame(raf.current)
+      raf.current = 0
+    }
+    const gone = !latest.current.stacks[current.key].some((l) => l.id === current.id)
+    // If the layer was undone away mid-drag, drop the drag instead of resurrecting it.
+    if (current.result && e.type === 'pointerup' && !gone) change({ stacks: current.result })
+    drag.current = null
+    setPreview(null)
+  }
+
   useEffect(() => {
     function key(e: KeyboardEvent) {
       if (e.key === 'Escape') setFull(false)
       if ((e.ctrlKey || e.metaKey) && ['KeyZ', 'KeyY'].includes(e.code)) {
+        const el = e.target as HTMLElement
+        // Let text fields keep their native undo.
+        if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el.isContentEditable) return
         e.preventDefault()
         step(e.shiftKey || e.code === 'KeyY' ? 1 : -1)
       }
@@ -139,7 +233,7 @@ function App({ start }: { start: Project }) {
 
   useEffect(() => {
     let cancelled = false
-    draw(p)
+    draw(preview ? { ...p, stacks: preview } : p)
       .then((canvas) => {
         if (cancelled) return
         const el = view.current!
@@ -148,7 +242,13 @@ function App({ start }: { start: Project }) {
         el.getContext('2d')!.drawImage(canvas, 0, 0)
       })
       .catch(() => setMessage(t('Could not render the template', 'Не удалось отрисовать шаблон')))
+    return () => {
+      cancelled = true
+    }
+  }, [p, w, preview])
 
+  useEffect(() => {
+    let cancelled = false
     database
       .then((db) => {
         if (cancelled) return
@@ -161,7 +261,7 @@ function App({ start }: { start: Project }) {
     return () => {
       cancelled = true
     }
-  }, [p, w])
+  }, [p])
 
   useEffect(() => {
     if (message) {
@@ -170,7 +270,7 @@ function App({ start }: { start: Project }) {
     }
   }, [message])
 
-  async function upload(file: File, key: FileKey) {
+  async function upload(file: File, key: UploadKey) {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 25000000) {
       setMessage(t('Choose a PNG, JPEG or WebP up to 25 MB', 'Выберите PNG, JPEG или WebP до 25 МБ'))
       return
@@ -179,17 +279,28 @@ function App({ start }: { start: Project }) {
     const url = URL.createObjectURL(file)
     try {
       const img = await load(url)
-      const max = key === 'photo' ? 2400 : 800
+      const max = key === 'photo' || (key === 'layer' && frame === 'photo') ? 2400 : 800
       const ratio = Math.min(1, max / Math.max(img.width, img.height))
       const el = document.createElement('canvas')
       el.width = Math.max(1, img.width * ratio)
       el.height = Math.max(1, img.height * ratio)
       el.getContext('2d')!.drawImage(img, 0, 0, el.width, el.height)
       const data = el.toDataURL(key === 'photo' ? 'image/webp' : 'image/png', 0.95)
-      change(
-        key === 'photo' ? { photo: data, x: 50, y: 50, scale: 100 } : { [key]: data, country: true },
-      )
-      if (key === 'photo') setCrop(true)
+      if (key === 'layer') {
+        const id = `layer-${crypto.getRandomValues(new Uint32Array(3)).join('-')}`
+        const item = { ...base, id, name: file.name, src: data }
+        // Build the patch from the newest stacks: state may have changed while the file decoded.
+        const stacks = latest.current.stacks
+        change({ stacks: { ...stacks, [frame]: [...stacks[frame], item] } })
+        selectLayer(frame, item.id)
+      } else if (key === 'photo' || key === 'flag' || key === 'portrait') {
+        change({
+          [key]: data,
+          stacks: patchLayer(latest.current.stacks, key, 'base', base),
+          ...(key === 'photo' ? { x: 50, y: 50 } : { country: true }),
+        })
+        setSelection({ frame: key, id: 'base' })
+      } else change({ [key]: data, country: true })
     } catch {
       setMessage(t('Could not open the image', 'Не удалось открыть изображение'))
     } finally {
@@ -197,7 +308,7 @@ function App({ start }: { start: Project }) {
     }
   }
 
-  function pick(key: FileKey) {
+  function pick(key: UploadKey) {
     target.current = key
     input.current!.click()
   }
@@ -276,6 +387,11 @@ function App({ start }: { start: Project }) {
           {label}
           <Upload />
         </button>
+        {(key === 'flag' || key === 'portrait') && (
+          <button title={t('Edit layers', 'Редактировать слои')} onClick={() => selectLayer(key)}>
+            <Crop />
+          </button>
+        )}
         {p[key] && (
           <button title={t('Remove image', 'Убрать изображение')} onClick={() => change({ [key]: '' })}>
             <X />
@@ -320,8 +436,8 @@ function App({ start }: { start: Project }) {
             onClick={() => {
               if (confirm(t('Restore the example event?', 'Вернуть исходный пример?'))) {
                 change(initial)
-                setCrop(false)
-                setTab(false)
+                setSelection({ frame: 'photo', id: 'base' })
+                setTab('event')
                 setZoom(100)
               }
             }}
@@ -343,16 +459,29 @@ function App({ start }: { start: Project }) {
 
       <aside>
         <nav>
-          <button aria-pressed={!tab} onClick={() => setTab(false)}>
+          <button aria-pressed={tab === 'event'} onClick={() => setTab('event')}>
             {t('Event', 'Событие')}
           </button>
-          <button aria-pressed={tab} onClick={() => setTab(true)}>
+          <button aria-pressed={tab === 'country'} onClick={() => setTab('country')}>
             {t('Country', 'Страна')}
+          </button>
+          <button aria-pressed={tab === 'layers'} onClick={() => setTab('layers')}>
+            {t('Layers', 'Слои')}
           </button>
         </nav>
 
         <div className="fields" key={String(tab)}>
-          {!tab ? (
+          {tab === 'layers' ? (
+            <LayersPanel
+              project={preview ? { ...p, stacks: preview } : p}
+              frame={frame}
+              selected={selection.id}
+              select={selectLayer}
+              upload={pick}
+              commit={(stacks, merge) => change({ stacks }, merge)}
+              t={t}
+            />
+          ) : tab === 'event' ? (
             <>
               {field('title', t('Title', 'Заголовок'), 60)}
 
@@ -378,35 +507,12 @@ function App({ start }: { start: Project }) {
                   {t('Replace', 'Заменить')}
                 </button>
                 <button
-                  title={t('Crop', 'Кадрирование')}
-                  aria-pressed={crop}
-                  onClick={() => setCrop(!crop)}
+                  title={t('Edit layers', 'Редактировать слои')}
+                  onClick={() => selectLayer('photo')}
                 >
                   <Crop />
                 </button>
               </div>
-              {crop && (
-                <section>
-                  {(['scale', 'x', 'y'] as const).map((k, i) => (
-                    <label className="range" key={k}>
-                      {
-                        [
-                          t('Zoom', 'Масштаб'),
-                          t('Horizontal', 'По горизонтали'),
-                          t('Vertical', 'По вертикали'),
-                        ][i]
-                      }
-                      <input
-                        type="range"
-                        min={i ? 0 : 100}
-                        max={i ? 100 : 300}
-                        value={p[k]}
-                        onChange={(e) => change({ [k]: +e.target.value }, true)}
-                      />
-                    </label>
-                  ))}
-                </section>
-              )}
 
               {field('quote', t('Quote', 'Цитата'), 280)}
               {field('author', t('Author', 'Автор цитаты'))}
@@ -570,6 +676,11 @@ function App({ start }: { start: Project }) {
         <div className="stage" ref={stage}>
           <canvas
             ref={view}
+            onPointerDown={startDrag}
+            onPointerMove={moveDrag}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+            onLostPointerCapture={endDrag}
             aria-label={t('Super event preview', 'Предпросмотр суперивента')}
             style={{ width: (w * fit * zoom) / 100, height: (524 * fit * zoom) / 100 }}
           />

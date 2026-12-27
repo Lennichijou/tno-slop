@@ -156,6 +156,40 @@ try {
   )
   await page.reload()
   assert((await png(1113)).equals(before))
+
+  const canvas = await page.locator('canvas').boundingBox()
+  const ratio = canvas.width / 1113
+  for (const [area, x, y] of [
+    ['photo', 750, 180],
+    ['portrait', 50, 140],
+    ['flag', 55, 32],
+  ]) {
+    const left = canvas.x + x * ratio,
+      top = canvas.y + y * ratio
+    await page.mouse.move(left, top)
+    await page.mouse.down()
+    await page.mouse.move(left + 12 * ratio, top + 7 * ratio, { steps: 5 })
+    await page.mouse.up()
+    assert.equal(await page.locator('.layers select').inputValue(), area)
+    assert.equal(await page.getByRole('slider', { name: 'X', exact: true }).inputValue(), '12')
+    assert(!(await png(1113)).equals(before))
+    await page.keyboard.press('Control+z')
+    assert((await png(1113)).equals(before))
+    const chooser = page.waitForEvent('filechooser')
+    await click('Добавить слой')
+    await (await chooser).setFiles('assets/template/icon45.png')
+    await page.locator('.layer-row [aria-pressed=true]').filter({ hasText: 'icon45.png' }).waitFor()
+    const added = await png(1113)
+    assert(!added.equals(before))
+    await page.getByTitle('На слой ниже').click()
+    assert((await png(1113)).equals(before))
+    await page.getByTitle('На слой выше').click()
+    await page.getByRole('slider', { name: 'Непрозрачность' }).fill('55')
+    before = await png(1113)
+    assert(!before.equals(added))
+  }
+  await page.reload()
+  assert((await png(1113)).equals(before))
   await page.setViewportSize({ width: 390, height: 844 })
   await page.getByLabel('Заголовок').fill('Тест')
   await page.keyboard.press('Control+z')
