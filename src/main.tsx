@@ -51,7 +51,8 @@ const readDraft = async () =>
               req.result?.presetName ?? factionFor(req.result?.factionId)?.name ?? initial.presetName,
             // '' is the stored form of "same as the example"; there is no remove-photo action yet.
             photo: req.result?.photo || initial.photo,
-            factionId: req.result?.factionId ?? (req.result ? -1 : initial.factionId),
+            // Old drafts without a faction become "custom"; there is no "no faction" state anymore.
+            factionId: req.result?.factionId || (req.result ? -1 : initial.factionId),
           })
         req.onerror = () => reject(req.error)
       })
@@ -537,7 +538,7 @@ function App({ start }: { start: Project }) {
                   {file('flag', t('Flag', 'Флаг страны'))}
 
                   <label className="field">
-                    {t('Alliance', 'Альянс')}
+                    {t('Faction', 'Альянс')}
                     <select
                       value={faction?.first ?? p.factionId}
                       onChange={(e) => {
@@ -550,8 +551,7 @@ function App({ start }: { start: Project }) {
                         )
                       }}
                     >
-                      <option value={0}>{t('No alliance', 'Без альянса')}</option>
-                      <option value={-1}>{t('Custom alliance', 'Свой альянс')}</option>
+                      <option value={-1}>{t('Custom faction', 'Свой альянс')}</option>
                       {factions.map((f) => (
                         <option key={f.first} value={f.first}>
                           {f.name}
@@ -559,18 +559,13 @@ function App({ start }: { start: Project }) {
                       ))}
                     </select>
                   </label>
-                  {p.factionId !== 0 &&
-                    field(
-                      faction ? 'presetName' : 'alliance',
-                      t('Alliance name', 'Название альянса'),
-                      160,
-                    )}
+                  {field(faction ? 'presetName' : 'alliance', t('Faction name', 'Название альянса'), 160)}
 
                   {faction && (
                     <div className="file">
-                      <img src={badgePath(p.factionId)} alt={t('Alliance emblem', 'Эмблема альянса')} />
+                      <img src={badgePath(p.factionId)} alt={t('Faction emblem', 'Эмблема альянса')} />
                       <select
-                        aria-label={t('Alliance status', 'Статус в альянсе')}
+                        aria-label={t('Faction status', 'Статус в альянсе')}
                         value={p.factionId}
                         disabled={faction.roles.length === 1}
                         onChange={(e) => change({ factionId: +e.target.value, presetEmblem: '' })}
@@ -588,7 +583,7 @@ function App({ start }: { start: Project }) {
                     <div className="file">
                       {p.customBadge > 0 && <img src={badgePath(p.customBadge)} alt="" />}
                       <select
-                        aria-label={t('Alliance emblem', 'Эмблема альянса')}
+                        aria-label={t('Faction emblem', 'Эмблема альянса')}
                         value={p.customBadge}
                         onChange={(e) => change({ customBadge: +e.target.value, emblem: '' })}
                       >
@@ -605,11 +600,10 @@ function App({ start }: { start: Project }) {
                       </select>
                     </div>
                   )}
-                  {p.factionId !== 0 &&
-                    file(
-                      faction ? 'presetEmblem' : 'emblem',
-                      t('Custom alliance emblem', 'Своя эмблема альянса'),
-                    )}
+                  {file(
+                    faction ? 'presetEmblem' : 'emblem',
+                    t('Custom faction emblem', 'Своя эмблема альянса'),
+                  )}
                   {(faction || (p.factionId === -1 && Boolean(p.customBadge || p.emblem))) &&
                     iconSize('emblemScale', t('Emblem size', 'Размер эмблемы альянса'))}
 

@@ -105,8 +105,6 @@ try {
     await png(1113)
     assert.deepEqual(await header(), fixed)
   }
-  await alliance.selectOption('0')
-  assert(!(await png(1113)).equals(preset))
   await alliance.selectOption('-1')
   await page.getByLabel('Название альянса').fill('Лунный союз')
   await page.getByLabel('Эмблема альянса', { exact: true }).selectOption('294')
